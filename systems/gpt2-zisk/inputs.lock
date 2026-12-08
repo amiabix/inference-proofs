@@ -1,0 +1,14 @@
+# RFC-0014 B2: every external input the fetch stage downloads, one per line:
+# <name>	<url>	sha256:<hex>
+# Git sources: the digest of `git archive --format=tar HEAD` at the pinned commit, which the fetch stage
+# recomputes after checking `git rev-parse HEAD` (INV-ADAPTER-2). rustup-init carries the SHA-256
+# static.rust-lang.org publishes beside it; the ZisK toolchain the digest GitHub lists for the release
+# asset (and the file hashed on 2026-12-08); Node.js the line of the release's SHASUMS256.txt.
+# Cargo crates come through the Cargo.lock files the Dockerfile names; npm packages through
+# pil2-compiler/package-lock.json (integrity hashes, and pil2-compiler itself at a full commit).
+gpt2-zisk	https://github.com/amiabix/gpt2-ZisK.git#36821b4393f837e6b9e5773d827f46def82f9750	sha256:16e479d7f2cfc62c1eda62816e5722ee3b3490a2633ce1305caa9c7831a8cce0
+zisk	https://github.com/amiabix/zisk.git#41c591c0131fbeded7e728df9e2fea3d8fede1d5	sha256:49e777a962816a358733fc355799f7744dc91738f3c2a2de04230809e4fe3d98
+pil2-proofman	https://github.com/0xPolygonHermez/pil2-proofman.git#006cb3a6ce0cb4553ebaab2352e8a0c1f3dff32f	sha256:2ca872974be232593f4f63d5e0195e4b2d5c1e84bf758c0760cfa225583419dc
+rustup-init-1.29.3	https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init	sha256:b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+zisk-toolchain-4.1.0	https://github.com/0xPolygonHermez/rust/releases/download/zisk-4.1.0/rust-toolchain-x86_64-unknown-linux-gnu.tar.gz	sha256:9a9921a558ca652dfc46e5043a92aa70a8ef8ec1be1bbb0f3c392dd7c0b5cfe1
+node-22.23.5	https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz	sha256:cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8

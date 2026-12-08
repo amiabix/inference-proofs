@@ -1,0 +1,122 @@
+# Statement facts of gpt2-zisk's glyph (RFC-0018 GL-1), copied from amiabix/gpt2-ZisK at the pin for the
+# configuration the row runs (claim.yaml, `verify request`). No state is typed. Every quote was checked
+# against the pin by program on 2026-12-08 (README.md §Claim card and properties). Statements made only in
+# ZisK's repository are not used.
+schema: "properties/2"
+system: "gpt2-zisk"
+configuration: "gpt2-fp32-greedy"
+upstream: {repo: "amiabix/gpt2-ZisK", commit: "36821b4393f837e6b9e5773d827f46def82f9750"}
+read: "2026-12-08"
+# RFC-0018 SI-4a: the README says the proof is that this model with these weights picked exactly those
+# tokens; the guest's header says every reply token is checked as the model's own top pick. No one sentence
+# names greedy decoding with the model's computation.
+level_statement:
+  sources_read: ["README.md", "gpt2/src/bin/segment.rs", "gpt2/src/lib.rs", "verifier/src/main.rs"]
+  accept_is_model_reply:
+    value: true
+    quotes:
+      - text: "anyone can check a proof that *this* model, with *these* weights, picked exactly those tokens, without re-running the model themselves."
+        url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L4-L5"
+      - text: "runs GPT-2 over those positions while checking that every reply token //! is the model's own top pick"
+        url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segment.rs#L4-L5"
+      - text: "// Panics (so no proof exists) if the model would pick a different token anywhere in here."
+        url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segment.rs#L34"
+    note: "read as: combined from the README and the guest's comments; no single sentence states that an accepted proof is the committed model's greedy reply"
+verifiers:
+  run:
+    value: "verify request"
+    described: "the publisher's verifier command"
+    quotes: [{text: "//! verify request MODEL_SHA256 PROMPT.json REPLY.json PROOF... # a whole request, in order", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/verifier/src/main.rs#L6"}]
+  stated: {value: null, quotes: []}
+number_format:
+  weights:
+    value: "floating_point"
+    quotes: [{text: "GPT-2 small runs on its original FP32 weights, straight from the published checkpoint. No quantisation, no BF16, no pruning.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L12-L13"}]
+  activations:
+    value: "floating_point"
+    quotes: [{text: "`dot_f32` computes `Σ x[i]·y[i]` over FP32 values, keeps every product and the whole sum **exact**, and rounds once at the end.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L88-L89"}]
+    note: "dot products are rounded once to FP32; e^x and GELU's tanh use whole-number maths within 1 and 2 units in the last place (README.md L93-L95)"
+petals:
+  unforgeable:
+    sources_read: ["README.md", "keys/README.md", "verifier/src/main.rs"]
+    bound:
+      stated:
+        value: true
+        quotes: [{text: "ZisK's published soundness analysis for its v1.4.0-alpha release puts the final proof at **128 bits** under the standard (list-decoding) assumption, and 73 bits under the most conservative one.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L109-L111"}]
+      expression:
+        value: "**128 bits** under the standard (list-decoding) assumption, and 73 bits under the most conservative one"
+        quotes: [{text: "ZisK's published soundness analysis for its v1.4.0-alpha release puts the final proof at **128 bits** under the standard (list-decoding) assumption, and 73 bits under the most conservative one.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L109-L111"}]
+        note: "two figures for one proof under two assumptions, not two error terms of one sum; both are listed under terms"
+      terms: [128, 73]
+      basis: {value: "not_said", quotes: []}
+      unit: {value: "not_said", quotes: []}
+      batch: {value: "not_said", quotes: []}
+      adversary: {value: "not_said", quotes: []}
+      parameters:
+        value: "other"
+        quotes: [{text: "Our key uses the same STARK settings, but it's a new setup with an extra circuit, so we treat 128 bits as the target until that analysis is redone for this exact key.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L111-L112"}]
+      conditions_shown: {value: false, quotes: []}
+      program: {value: "not_stated", quotes: []}
+  machine_checked:
+    sources_read: ["README.md", "keys/README.md", "verifier/src/main.rs"]
+    formal:
+      reach:
+        value: "none"
+        quotes: [{text: "| Formal verification | not attempted |", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L237"}]
+      tool: {value: null, quotes: []}
+      toolchain: {value: null, quotes: []}
+      conclusion: {value: "not_stated", quotes: []}
+      theorem: null
+      theorem_url: null
+      trusted_base: {value: [], quotes: []}
+      axioms: []
+      input_code_unverified: {value: null, quotes: []}
+      scope_card:
+        soundness:
+          protocol: {value: "not_stated", quotes: []}
+          verifier_run: {value: "not_stated", quotes: []}
+          prover_run: {value: "not_stated", quotes: []}
+          bound: {value: null, quotes: []}
+        zero_knowledge:
+          protocol: {value: "not_stated", quotes: []}
+          verifier_run: {value: "not_stated", quotes: []}
+          prover_run: {value: "not_stated", quotes: []}
+        completeness:
+          protocol: {value: "not_stated", quotes: []}
+          verifier_run: {value: "not_stated", quotes: []}
+          prover_run: {value: "not_stated", quotes: []}
+  weights_hidden:
+    sources_read: ["README.md", "keys/README.md", "verifier/src/main.rs"]
+    hiding:
+      stated:
+        value: false
+        quotes: [{text: "| Confidentiality | not provided: the proofs don't hide the weights |", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L236"}]
+      verifier_gets_weights:
+        value: false
+        quotes: [{text: "| | checking proofs (`verify`), which needs no model and no GPU |", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L79"}]
+      proof: {value: "none", quotes: []}
+      programs: {value: "not_stated", quotes: []}
+      visible_listed: {value: false, quotes: []}
+      visible: []
+  no_trusted_party:
+    sources_read: ["README.md", "keys/README.md", "verifier/src/main.rs"]
+    trust:
+      rests_on:
+        value: "transparent"
+        quotes:
+          - {text: "Their security comes from hash functions alone: no elliptic curves, no trusted setup ceremony, and no secret anyone could leak.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L105-L106"}
+          - {text: "Nothing here is secret. The setup has no hidden randomness to throw away, so there's no \"toxic waste\" to trust anyone with.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/keys/README.md#L16-L17"}
+      publicly_checkable:
+        value: true
+        quotes: [{text: "anyone can check a proof that *this* model, with *these* weights, picked exactly those tokens, without re-running the model themselves.", url: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L4-L5"}]
+# RFC-0018 SI-3: the system page's Statement block. `verify request` takes the claimed reply in a file the
+# adapter writes from the harness record; the commitment is the harness's record of `commit`.
+verifier_inputs:
+  program: "verify request"
+  reply: "record"
+  commit_record: ["assumptions.1"]
+  request: ["coverage.tokens_covered"]
+  proof: ["binding.statement"]
+  decoding: ["coverage.policy.detail"]
+  unchecked: "not stated"
+  architecture: ["coverage.operations"]

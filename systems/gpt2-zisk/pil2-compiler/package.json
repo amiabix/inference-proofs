@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "pil2-compiler": "https://github.com/0xPolygonHermez/pil2-compiler.git#develop-0.14.0"
+  },
+  "private": true
+}

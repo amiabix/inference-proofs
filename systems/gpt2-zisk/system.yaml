@@ -1,0 +1,42 @@
+# gpt2-zisk (RFC-0005). Values and their upstream sources: systems/gpt2-zisk/README.md.
+schema: "system/1"
+name: "gpt2-zisk"
+kind: "prover"
+contract: "adapter/1"
+upstream:
+  repo: "amiabix/gpt2-ZisK"
+  url: "https://github.com/amiabix/gpt2-ZisK"
+  commit: "36821b4393f837e6b9e5773d827f46def82f9750"
+# NOT BUILT: the digest below is a placeholder (all zeros) that no image has, as systems/zkvm-inference's
+# was before its first build, so the runner's integrity check refuses every job until the integrator
+# builds the image (RFC-0014 B7, the images workflow) and sets its digest here.
+image:
+  repository: "ghcr.io/ai-verification-observatory/gpt2-zisk"
+  digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+# l1-gpt2-p512-o512 (RFC-0018 Level 1): 512 + 512 on GPT-2 124M, five requests a session; one proof
+# directory per request holding its segment proofs (README.md §Values for system.yaml)
+workloads: ["l1-gpt2-p512-o512"]
+profile: "prover-h200-hosted"
+deterministic_proofs: false  # not stated upstream
+# requests are proved one after another; each request's segment proofs are released together
+# once its last segment is proved
+incremental_proofs: true
+proofs:
+  granularity: "request"
+  tokens_covered: "prompt_plus_output"
+  steady_boundary: "first_proof"
+  steady_approximate: false
+  # `verify request` reads every segment proof of the directory, in position order
+  verify_reads: "all"
+# no upstream option weakens the statement; the adapter refuses every control flag
+forbidden_flags: []
+# RFC-0018 CH-1a: `segments` stops on any model file but the pinned one (gpt2/src/bin/segments/main.rs
+# L268-L272, "incorrect checkpoint"), and `prepare` on any checkpoint but the pinned one
+# (gpt2/src/bin/prepare.rs L50-L54, "wrong checkpoint"): the weights are not the committed ones
+p1_refusals:
+  stops: ["incorrect checkpoint", "wrong checkpoint"]
+  source: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segments/main.rs#L268-L272"
+# about 69 segment proofs a request at 10 to 11 GPU-hours a request on an RTX 5090 (upstream's
+# estimate, README.md L18-L21); five requests a session. Untested on an H200.
+timeouts_s:
+  prove: 259200
