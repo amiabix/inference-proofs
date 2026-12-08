@@ -1,0 +1,1 @@
+Error: "usage: verify digest MODEL_SHA256 PROMPT REPLY | check-segment EXPECTED.public PROOF | request MODEL_SHA256 PROMPT REPLY PROOF..."

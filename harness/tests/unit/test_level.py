@@ -57,8 +57,9 @@ def test_l1_file_validates_and_checks() -> None:
 
 
 def test_a_joined_system_is_in_the_level_and_the_level_file_is_as_frozen() -> None:
-    """LV-1a: `levels/L1-systems.yaml` adds zkvm-inference to the GPT-2 rung with its entry; the
-    level file itself names three systems and keeps the digest v1.0's runs recorded."""
+    """LV-1a: `levels/L1-systems.yaml` adds zkvm-inference and gpt2-zisk to the GPT-2 rung with
+    their entries; the level file itself names three systems and keeps the digest v1.0's runs
+    recorded."""
     registry = SchemaRegistry.from_tree(ROOT / "schema")
     _, frozen = load_document(level_file(ROOT), registry)
     assert sorted(frozen["systems"]) == ["deepprove", "flashprove", "sash"]  # type: ignore[call-overload]
@@ -69,8 +70,10 @@ def test_a_joined_system_is_in_the_level_and_the_level_file_is_as_frozen() -> No
     assert level.rung("gpt-2").workloads == {
         "deepprove": "l1-gpt2-p512-o512",
         "zkvm-inference": "l1-gpt2-p512-o512",
+        "gpt2-zisk": "l1-gpt2-p512-o512",
     }
     assert level.systems["zkvm-inference"].security.stated is False
+    assert level.systems["gpt2-zisk"].security.stated is False
     assert (
         "zkvm-inference" in load_workload("l1-gpt2-p512-o512", root=ROOT, registry=registry).systems
     )

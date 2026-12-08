@@ -1,0 +1,93 @@
+# gpt2-zisk claim card (RFC-0002). Every value is copied from amiabix/gpt2-ZisK at the pinned commit, or
+# is "not stated" where that repository is silent (INV-CLAIM-2). Read at the pin on 2026-12-08.
+# The proof system is ZisK, from the publisher's fork amiabix/zisk at 41c591c0131fbeded7e728df9e2fea3d8fede1d5;
+# statements made only in ZisK's own repository are not copied here (INV-CLAIM-3).
+schema: "claim/1"
+system: "gpt2-zisk"
+configuration: "gpt2-fp32-greedy"
+card_version: 1
+upstream: {repo: "amiabix/gpt2-ZisK", commit: "08c0cb5f4d9569d89ad9528ebfea2995291f4642"}
+claim_class: "greedy-continuation/exact-match/committed-weights"
+relation: >
+  Anyone can check a proof that this model, with these weights, picked exactly those tokens, without
+  re-running the model themselves. Each segment proof runs GPT-2 over its positions while checking that
+  every reply token is the model's own top pick; the proofs of a request must cover every position, each
+  starting where the last ended.
+relation_formal: "not stated"
+security:
+  notion:
+    kind: "not_stated"
+    verifier: "verify request MODEL_SHA256 PROMPT.json REPLY.json PROOF..., which checks every proof (the segment proofs in order, or one proof that folds them) against the keys baked in from keys/ and the chain of segments over the whole request"
+  level: >-
+    ZisK's published soundness analysis for its v1.4.0-alpha release puts the final proof at 128 bits under
+    the standard (list-decoding) assumption, and 73 bits under the most conservative one. Our key uses the
+    same STARK settings, but it's a new setup with an extra circuit, so we treat 128 bits as the target
+    until that analysis is redone for this exact key.
+  model: {assumption: "not stated", adversary: "not_stated"}
+  setup: "transparent"
+zero_knowledge:
+  claimed: false
+  hidden: "nothing"
+  not_hidden: "the weights: not provided, the proofs don't hide the weights"
+  status: "not_stated"
+assumptions:
+  - >-
+    The proofs are hash-based (STARKs): no trusted setup and nothing secret; the keys are generated from
+    public code and can be rebuilt to the same bytes.
+  - >-
+    MODEL_SHA256, the commitment to the weights, comes from the caller, who decides which model they trust.
+  - >-
+    A proof made with any other setup, program or recurser is rejected: the final key of the ZisK setup
+    with dot_f32, the program key of the guest and the key of the recurser that folds its segments are
+    baked into the verifier.
+coverage:
+  phase: "both"
+  unit: "request"
+  tokens_covered: >-
+    every position of the request, 0 to 1,022 of 512 prompt and 512 reply tokens: the model runs on every
+    token but the last; at each reply position the guest checks that the model's top choice is the next
+    reply token
+  operations: >-
+    In the guest (proven): hashing the model, the prompt and reply, and both caches; every layer of every
+    position in the segment; checking each reply token is GPT-2's top choice; every dot product, through
+    the dot_f32 precompile. On the prover's machine (not trusted): converting the checkpoint, the full
+    native run that produces the reply, splitting the work into segments, running the prover.
+  policy:
+    kind: "exact_match"
+    detail: "greedy decoding, always taking the top-scoring token; the guest panics, so no proof exists, if the model would pick a different token"
+binding:
+  statement: >-
+    Each proof's public output is the request fingerprint (the SHA-256 of the model fingerprint, the
+    prompt and the reply), its start and end positions, and the fingerprints of the cache it started from
+    and of the cache it hands on. Hashing the model inside the proof ties it to these exact weights.
+residual:
+  - "the native run, the converter, the splitting and the prover are not trusted: a proof does not rest on them"
+  - "the soundness level of this key: the exact number is still to be computed"
+  - "a complete 512-token reply hasn't been proven end to end yet"
+  - "the weights are not hidden"
+availability: "research"
+sources:
+  relation: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L3-L5"
+  relation.segments: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segment.rs#L1-L12"
+  relation.chain: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L79-L80"
+  security.notion: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L1-L16"
+  security.level: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L109-L112"
+  security.setup: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L16-L17"
+  zero_knowledge: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L238"
+  assumptions: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L16-L17"
+  assumptions.0: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L16-L17"
+  assumptions.1: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L12-L14"
+  assumptions.2: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L14-L16"
+  coverage: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L25-L28"
+  coverage.tokens_covered: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L136-L142"
+  coverage.operations: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L73-L79"
+  coverage.policy: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/lib.rs#L219"
+  coverage.policy.detail: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segment.rs#L34"
+  binding: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segment.rs#L5-L12"
+  residual: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L45-L47"
+  residual.1: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L234"
+  residual.2: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L20-L21"
+  residual.3: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L238"
+  availability: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L18-L21"
+reviewed_by: []
+forbidden_flags: []

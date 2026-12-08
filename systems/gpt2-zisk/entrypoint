@@ -1,0 +1,456 @@
+#!/usr/bin/env python3
+"""gpt2-zisk adapter (RFC-0005), standard library only.
+
+Usage: entrypoint <info|setup|commit|prove|verify|perturb|score> /io/job.json /io/out.json
+
+Every step runs programs gpt2-ZisK ships at the pin, with the arguments README.md lists:
+- `setup` makes nothing: the proving key and the guest's program setup are in the image.
+- `commit` converts /models with upstream's `prepare`; the model commitment is the SHA-256 of the
+  converted model file, as `prepare` prints it.
+- `prove` first runs every request natively (`segments prepare`), a phase of its own between the
+  AD-4 marks; then, a request at a time, proves its segments (`segments worker`, which calls
+  scripts/prove-segment.sh and keeps each proof only if `verify check-segment` accepts it) and
+  releases the request's segment proofs as one proof directory.
+- `verify` runs `verify request` on the harness's commitment, prompt and claimed reply, and the
+  segment proofs in position order.
+- `perturb` (RFC-0018 AD-5) writes W': the converted model file with one FP32 weight changed.
+- `score` (RFC-0018 AD-7) runs `bench` with the reference reply as history: the model's top token
+  at every reply position. It proves nothing.
+
+The tests map /io and /models with IPROOFS_IO and IPROOFS_MODELS and run every upstream process
+through the stub that IPROOFS_GPT2_EXEC names; the logged argv is unchanged.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+UPSTREAM_COMMIT = "08c0cb5f4d9569d89ad9528ebfea2995291f4642"  # INV-ADAPTER-2
+WORKLOADS = ["l1-gpt2-p512-o512"]
+PROFILE = "prover-h200-hosted"
+INPUTS = Path(os.environ.get("IPROOFS_INPUTS", "/opt/iproofs/inputs.json"))  # B5
+STUB = os.environ.get("IPROOFS_GPT2_EXEC")
+OPTIONAL = ["perturb", "score"]  # RFC-0018 AD-5, AD-7
+BIN = "/usr/local/bin"
+PREPARE, SEGMENTS, BENCH = f"{BIN}/prepare", f"{BIN}/segments", f"{BIN}/bench"
+VERIFIER = f"{BIN}/verify"
+PROVE_SEGMENT = "/src/gpt2-zisk/scripts/prove-segment.sh"
+# what scripts/prove-segment.sh reads (L8-L10): the prover, the guest and the proving key
+PROVER_ENV = {"ZISK_PROVER": "/src/zisk/target/release/cargo-zisk-dev",
+              "SEGMENT_ELF": "/opt/gpt2-zisk/segment.elf",
+              "PROVING_KEY": "/opt/gpt2-zisk/key/provingKey"}  # fmt: skip
+BAKED_CACHE = "/opt/zisk-home/cache"  # the guest's program setup, made at image build
+STATE, WORK = "/io/state", "/io/work"
+MODEL = f"{STATE}/model.fp32"
+CONVERTED = f"{STATE}/converted.json"
+RECORD = f"{STATE}/commitment.txt"
+# README.md L197: 16 positions a segment for the prompt, 14 for the reply
+WIDTHS = ("16", "14")
+RAW_LINE = 4096  # adapter-out/1: raw_last_line's maxLength
+# perturb: element (0, 0) of block 0's query/key/value weight, the first weight after the token and
+# position embeddings and block 0's first layer norm in the file `prepare` writes (prepare.rs
+# L60-L68): an 8-byte magic, then FP32 values
+VOCAB, WIDTH, CONTEXT = 50257, 768, 1024  # gpt2/src/lib.rs L14-L16
+PERTURB_TENSOR = "h.0.attn.c_attn.weight"
+PERTURB_OFFSET = 8 + 4 * (VOCAB * WIDTH + CONTEXT * WIDTH + 2 * WIDTH)
+HEX64 = re.compile(r"[0-9a-f]{64}")
+# The verifier's own errors (verifier/src/main.rs, `fn main() -> Result`): exit 1 with
+# `Error: <the error, Debug-formatted>` on standard error. A claim or proof the verifier refuses:
+REJECT_MESSAGES = {
+    "proof is for another request, or its outputs are malformed",  # L99
+    "segment doesn't continue where the previous one ended",  # L104
+    "some positions have no proof",  # L113
+    "this proof wasn't made with the dot_f32 setup in keys/",  # L57
+    "this proof wasn't made with the dot_f32 setup or our recurser",  # L67
+    "this proof is for a different program",  # L71
+}
+REJECT_PREFIX = "invalid proof file: "  # L55, the proof file does not decode
+# zisk_verifier::verify's errors (the fork's verifier/src/verifier.rs L229-L251), by variant name,
+# and TryFromIntError: a proof output that does not fit 32 bits (L74-L76)
+VERIFY_ERRORS = {"UnsupportedStage", "PublicCount", "NonCanonicalPublic", "InvalidLeafFlag",
+                 "ProofLength", "OutputNotU32", "AggregateDomainMismatch", "ProgramMismatch",
+                 "InvalidProof", "Malformed", "TryFromIntError"}  # fmt: skip
+# A call the verifier could not make sense of: an unreadable file (an io::Error), a token file
+# that is not 512 IDs (L30) or not JSON, a commitment that is not 64 hex digits (L39), the usage
+INVALID_MESSAGES = {"expected 512 valid token IDs",
+                    "the model commitment must be a SHA-256 in hex (64 characters)"}  # fmt: skip
+
+
+def host(container_path: str) -> Path:
+    for prefix, env in (("/io", "IPROOFS_IO"), ("/models", "IPROOFS_MODELS")):
+        if container_path == prefix or container_path.startswith(prefix + "/"):
+            return Path(os.environ.get(env, prefix) + container_path[len(prefix) :])
+    raise SystemExit(f"gpt2-zisk: path {container_path!r} outside /io and /models")
+
+
+def mapped(arg: str) -> str:
+    """A container path argument as the host path, when the environment maps it."""
+    for prefix in ("/io", "/models"):
+        if arg == prefix or arg.startswith(prefix + "/"):
+            return str(host(arg))
+    return arg
+
+
+def base(sub: str) -> dict[str, Any]:
+    return {"schema": "adapter-out/1", "contract": "adapter/1", "subcommand": sub,
+            "phases": [], "warnings": []}  # fmt: skip
+
+
+def run(argv: list[str], *, cwd: str = "/io", env: dict[str, str] | None = None,
+        check: bool = True) -> subprocess.CompletedProcess[str]:  # fmt: skip
+    """One upstream process, logged to /io/commands.jsonl (RFC-0005 §Command log) and its output
+    kept under /io/logs. Non-zero exit with `check`: the adapter stops with the last lines
+    (AGENTS.md rule 5)."""
+    started = time.monotonic_ns()
+    real = [STUB, *argv] if STUB else argv
+    p = subprocess.run([*map(mapped, real)], cwd=mapped(cwd), env={**os.environ, **(env or {})},
+                       capture_output=True, text=True, check=False)  # fmt: skip
+    line = {"argv": argv, "cwd": cwd, "started_mono_ns": started, "exit_code": p.returncode}
+    with host("/io/commands.jsonl").open("a") as f:
+        f.write(json.dumps(line, sort_keys=True) + "\n")
+    logs = host("/io/logs")
+    logs.mkdir(parents=True, exist_ok=True)
+    name = "-".join(Path(a).name for a in argv[:2] if not a.startswith("-"))
+    (logs / f"{len(list(logs.iterdir())):03d}-{name}.log").write_text(
+        f"$ {' '.join(argv)}\nexit {p.returncode}\n{p.stdout}{p.stderr}"
+    )
+    if check and p.returncode != 0:
+        tail = "\n".join((p.stdout + p.stderr).splitlines()[-50:])
+        raise SystemExit(f"gpt2-zisk: {' '.join(Path(a).name for a in argv[:2])} exited "
+                         f"{p.returncode}\n{tail}")  # fmt: skip
+    return p
+
+
+def mark(name: str) -> None:
+    """RFC-0018 AD-4: an empty /io/marks/<name>, written under a temporary name and renamed."""
+    marks = host("/io/marks")
+    marks.mkdir(parents=True, exist_ok=True)
+    (marks / f".tmp-{name}").write_bytes(b"")
+    os.rename(marks / f".tmp-{name}", marks / name)
+
+
+def write_json(path: str, doc: object) -> None:
+    host(path).parent.mkdir(parents=True, exist_ok=True)
+    host(path).write_text(json.dumps(doc, separators=(",", ":")) + "\n")
+
+
+def sha256_of(path: str) -> str:
+    h = hashlib.sha256()
+    with host(path).open("rb") as f:
+        for block in iter(lambda: f.read(1 << 24), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+# ------------------------------------------------------------------ the model file
+
+
+def prepare(safetensors: str, out: str) -> str:
+    """Upstream's converter (README.md L164), which refuses any checkpoint but the pinned one
+    (prepare.rs L50-L54) and prints `model sha256 <hex>`: the commitment."""
+    host(out).parent.mkdir(parents=True, exist_ok=True)
+    printed = run([PREPARE, safetensors, out]).stdout.split()
+    if len(printed) != 3 or printed[:2] != ["model", "sha256"] or not HEX64.fullmatch(printed[2]):
+        raise SystemExit(f"gpt2-zisk: prepare printed {printed!r}, not one model digest")
+    return printed[2]
+
+
+def model_file(model_dir: str) -> tuple[str, str]:
+    """(model file, its SHA-256) for `model_dir`. A directory `perturb` wrote holds W' as a model
+    file (AD-5): it is taken as it is. The workload's directory holds the checkpoint: the file
+    commit converted when the checkpoint is the one it converted, else converted now."""
+    given = f"{model_dir}/model.fp32"
+    if host(given).is_file():
+        return given, sha256_of(given)
+    checkpoint = f"{model_dir}/model.safetensors"
+    digest = sha256_of(checkpoint)
+    if host(CONVERTED).is_file() and host(MODEL).is_file():
+        record = json.loads(host(CONVERTED).read_text())
+        if record["checkpoint_sha256"] == digest:
+            return MODEL, record["commitment"]
+        out = f"{WORK}/other-model.fp32"
+        return out, prepare(checkpoint, out)
+    commitment = prepare(checkpoint, MODEL)
+    write_json(CONVERTED, {"checkpoint_sha256": digest, "commitment": commitment})
+    return MODEL, commitment
+
+
+# ------------------------------------------------------------------ subcommands
+
+
+def info(job: dict[str, Any]) -> dict[str, Any]:
+    out = {**base("info"), "system": "gpt2-zisk", "upstream_commit": UPSTREAM_COMMIT,
+           "image_inputs": json.loads(INPUTS.read_text())["inputs"] if INPUTS.is_file() else [],
+           "workloads": WORKLOADS, "profile": PROFILE, "contract_versions": ["adapter/1"],
+           "optional_subcommands": OPTIONAL}  # fmt: skip
+    if "IPROOFS_ADAPTER_COMMIT" in os.environ:  # baked in by the image build (B6)
+        out["adapter_commit"] = os.environ["IPROOFS_ADAPTER_COMMIT"]
+        out["adapter_dirty"] = os.environ.get("IPROOFS_ADAPTER_DIRTY", "true") != "false"
+    return out
+
+
+def setup(job: dict[str, Any]) -> dict[str, Any]:
+    """Nothing: the proving key and the guest's program setup are built into the image, and the
+    model file depends on the weights, so commit makes it."""
+    return {**base("setup"), "ready": True, "log_files": []}
+
+
+def commit(job: dict[str, Any]) -> dict[str, Any]:
+    """The converted model file under /io/state and its SHA-256, the commitment `verify request`
+    takes (verifier/src/main.rs L12-L13). W' from `perturb` is copied there as it is."""
+    t0 = time.monotonic()
+    path, commitment = model_file(job["model_dir"])
+    if path != MODEL:
+        host(STATE).mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(host(path), host(MODEL))
+    host(RECORD).write_text(commitment + "\n")
+    return {**base("commit"), "commitment_id": commitment, "verifier_files": [RECORD],
+            "prover_files": [MODEL],
+            "sizes": {"verifier_bytes": host(RECORD).stat().st_size,
+                      "prover_bytes": host(MODEL).stat().st_size},
+            "phases": [{"name": "convert", "seconds": time.monotonic() - t0}]}  # fmt: skip
+
+
+def prover_env() -> dict[str, str]:
+    """scripts/prove-segment.sh's three variables, and ZisK's cache and temporary folders on /io:
+    the image's root is read-only, and the cache starts as the image's (ZISK_CACHE_DIR, the fork's
+    common/src/paths.rs L43-L105)."""
+    cache = f"{WORK}/zisk-cache"
+    if not host(cache).exists():
+        baked = Path(BAKED_CACHE)
+        if baked.is_dir():
+            shutil.copytree(baked, host(cache))
+        else:
+            host(cache).mkdir(parents=True)
+    host(f"{WORK}/tmp").mkdir(parents=True, exist_ok=True)
+    return {**PROVER_ENV, "ZISK_CACHE_DIR": str(host(cache)), "TMPDIR": str(host(f"{WORK}/tmp"))}
+
+
+def segments_of(run_dir: str) -> list[Path]:
+    """The proof of every segment `segments worker` wrote, in position order (segment-XXXX holds
+    the segment starting at position XXXX, segments/main.rs L194)."""
+    dirs = sorted(host(run_dir).glob("segment-[0-9][0-9][0-9][0-9]"))
+    missing = [d.name for d in dirs if not (d / "proof.bin").is_file()]
+    if not dirs or missing:
+        raise SystemExit(f"gpt2-zisk: {run_dir} has no proof for {missing or 'any segment'}")
+    return [d / "proof.bin" for d in dirs]
+
+
+def prove(job: dict[str, Any]) -> dict[str, Any]:
+    shape = job["shape"]
+    p, r = shape["prompt_tokens"], shape["output_tokens"]
+    if job["batch_size"] != 1 or (p, r) != (512, 512):
+        raise SystemExit("gpt2-zisk: upstream proves one request of 512 + 512 tokens at a time "
+                         "(segments/main.rs L26); batch_size must be 1")  # fmt: skip
+    count = job["batch_size"] * job["batches"]
+    prompts = [json.loads(line) for line in host(job["prompts_file"]).read_text().splitlines()
+               if line.strip()]  # fmt: skip
+    if len(prompts) < count or any(len(x) != p for x in prompts[:count]):
+        raise SystemExit(f"gpt2-zisk: need {count} prompts of {p} tokens")
+    for sub in ("/io/proofs", WORK):
+        host(sub).mkdir(parents=True, exist_ok=True)
+    warnings: list[str] = []
+    t = time.monotonic()
+    model, commitment = model_file(job["model_dir"])
+    if commitment != job["commitment_id"]:
+        warnings.append(f"the model file given hashes to {commitment}, not to commitment_id")
+    seconds = {"weights": time.monotonic() - t, "generation": 0.0, "proving": 0.0}
+    # RFC-0018 AD-4: every reply first, by the native run `segments prepare` makes before any
+    # proof (it writes reply.json and the key/value history the segments start from)
+    t = time.monotonic()
+    mark("generation.start")
+    replies = []
+    for i in range(count):
+        prompt, run_dir = f"{WORK}/prompt-{i}.json", f"{WORK}/run-{i}"
+        write_json(prompt, [int(x) for x in prompts[i]])
+        run([SEGMENTS, "prepare", model, prompt, run_dir, *WIDTHS])
+        reply = json.loads(host(f"{run_dir}/reply.json").read_text())
+        if len(reply) != r:
+            raise SystemExit(f"gpt2-zisk: request {i}: a reply of {len(reply)} tokens, not {r}")
+        replies.append(reply)
+    mark("generation.end")
+    seconds["generation"] = time.monotonic() - t
+    env = prover_env()
+    proofs = []
+    for i, reply in enumerate(replies):
+        run_dir, proof_id = f"{WORK}/run-{i}", f"req-{i}"
+        t = time.monotonic()
+        # one worker of one (README.md L208): every segment of the request, each kept only once
+        # `verify check-segment` accepts it (segments/main.rs L215-L260)
+        run([SEGMENTS, "worker", model, run_dir, "0", "1", PROVE_SEGMENT, VERIFIER], env=env)
+        seconds["proving"] += time.monotonic() - t
+        tmp = host(f"/io/proofs/.tmp-{proof_id}")
+        tmp.mkdir()
+        parts = []
+        for proof in segments_of(run_dir):
+            parts.append(f"{proof.parent.name}.proof")
+            os.rename(proof, tmp / parts[-1])
+        os.rename(tmp, host(f"/io/proofs/{proof_id}"))  # atomic release (RFC-0005)
+        proofs.append({"proof_id": proof_id, "request_index": i, "parts": parts,
+                       "claimed_output": reply})  # fmt: skip
+    return {**base("prove"), "proofs": proofs, "warnings": warnings,
+            "phases": [{"name": k, "seconds": v} for k, v in seconds.items()]}  # fmt: skip
+
+
+def last_line(stdout: str | None, stderr: str | None) -> str:
+    """The verifier's last line: standard error's (its error), else standard output's."""
+    for text in (stderr, stdout):
+        lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+        if lines:
+            return lines[-1]
+    return ""
+
+
+def verdict_of(code: int, stdout: str, stderr: str) -> str:
+    """The verifier's exit code and output as a verdict (README.md §Verdict mapping). Anything
+    else is no documented signal: the adapter stops rather than guess."""
+    if code == 0 and any(ln.startswith("verified: ") for ln in stdout.splitlines()):
+        return "accept"  # L143-L146
+    last = last_line(None, stderr)
+    if code == 1 and last.startswith("Error: "):
+        error = last.removeprefix("Error: ")
+        message = error[1:-1] if error.startswith('"') and error.endswith('"') else None
+        variant = re.match(r"[A-Za-z]+", error)
+        if message in REJECT_MESSAGES or (message or "").startswith(REJECT_PREFIX):
+            return "reject"
+        if message is None and variant and variant.group(0) in VERIFY_ERRORS:
+            return "reject"
+        if message in INVALID_MESSAGES or (message or "").startswith("usage: "):
+            return "invalid_call"
+        if error.startswith(("Os {", "Error(", "Kind(")):  # io::Error, serde_json::Error
+            return "invalid_call"
+    raise SystemExit(f"gpt2-zisk: verify exited {code} with {last!r}, no documented signal")
+
+
+def verify(job: dict[str, Any]) -> dict[str, Any]:
+    files = {Path(f).name: f for f in job["verifier_files"]}
+    if set(files) != {"commitment.txt"}:
+        raise SystemExit(f"gpt2-zisk: verifier files {sorted(files)} are not commit's")
+    commitment = job["commitment_id"]
+    if host(files["commitment.txt"]).read_text().split() != [commitment]:
+        raise SystemExit("gpt2-zisk: the verifier files do not match commitment_id")
+    prompt, reply = "/io/verify/prompt.json", "/io/verify/reply.json"
+    write_json(prompt, list(job["request"]))
+    write_json(reply, list(job["claimed_output"]))
+    parts = sorted(f.name for f in host(job["proof_dir"]).iterdir() if f.is_file())
+    t = time.monotonic()
+    p = run([VERIFIER, "request", commitment, prompt, reply,
+             *(f"{job['proof_dir']}/{part}" for part in parts)], check=False)  # fmt: skip
+    seconds = time.monotonic() - t
+    verdict = verdict_of(p.returncode, p.stdout, p.stderr)
+    last = last_line(p.stdout, p.stderr)[:RAW_LINE]
+    return {**base("verify"), "verdict": verdict, "raw_exit_code": p.returncode,
+            "raw_last_line": last, "seconds": seconds}  # fmt: skip
+
+
+# ------------------------------------------------------------------ perturb (RFC-0018 AD-5)
+
+
+def ulp_up(raw: bytes) -> bytes:
+    """One FP32 unit in the last place toward +infinity (the harness's controls.ulp_up)."""
+    bits = int.from_bytes(raw, "little")
+    up = 1 if bits == 0x80000000 else bits - 1 if bits & 0x80000000 else bits + 1
+    return up.to_bytes(4, "little")
+
+
+def perturb(job: dict[str, Any]) -> dict[str, Any]:
+    """RFC-0018 AD-5 on a CPU: W' is the model file `prepare` writes from /models, with element
+    (0, 0) of h.0.attn.c_attn.weight one FP32 step up. The system commits that file (its
+    SHA-256), so the change is in the representation it commits. `prepare` and `segments` refuse
+    any model but the pinned one, so W' is written as a model file, not a checkpoint."""
+    if PERTURB_TENSOR not in str(job["change"]):
+        raise SystemExit(f"gpt2-zisk: perturb changes {PERTURB_TENSOR}, not {job['change']!r}")
+    out_dir = job["out_dir"].rstrip("/")
+    w = f"{WORK}/perturb-w.fp32"
+    digest_w = prepare(f"{job['model_dir'].rstrip('/')}/model.safetensors", w)
+    host(out_dir).mkdir(parents=True, exist_ok=True)
+    w_prime = f"{out_dir}/model.fp32"
+    shutil.copyfile(host(w), host(w_prime))
+    host(w).unlink()
+    with host(w_prime).open("r+b") as f:
+        f.seek(PERTURB_OFFSET)
+        old = f.read(4)
+        new = ulp_up(old)
+        f.seek(PERTURB_OFFSET)
+        f.write(new)
+    host(w_prime).chmod(0o644)
+    before, after = (struct.unpack("<f", b)[0] for b in (old, new))
+    return {**base("perturb"), "perturbation": {
+        "tensor": PERTURB_TENSOR, "index": 0, "old": old.hex(), "new": new.hex(),
+        "unit": f"one FP32 step up of {PERTURB_TENSOR} element (0, 0), {before!r} to {after!r}, "
+                f"at byte {PERTURB_OFFSET} of the model file prepare writes",
+        "digest_w": f"sha256:{digest_w}", "digest_w_prime": f"sha256:{sha256_of(w_prime)}",
+        "digest_tool": "the SHA-256 of the model file: prepare prints it for W; for W' the "
+                       "adapter computes it, since prepare converts only the pinned checkpoint",
+    }}  # fmt: skip
+
+
+# ------------------------------------------------------------------ score (RFC-0018 AD-7)
+
+
+def score(job: dict[str, Any]) -> dict[str, Any]:
+    """RFC-0018 AD-7: `bench MODEL PROMPTS REFERENCE` (bench.rs L1-L5, "teacher-forced") feeds the
+    model the prompt and then the given reply and prints its top token at every reply position:
+    row t follows the prompt and the reply's first t tokens (lib.rs `predict`, L219-L240), as
+    FI-10 aligns them. One call a request. It prints token IDs and no probability, so `top_k`
+    must be 0. A request bench exits non-zero on is recorded as failed with its last line."""
+    k = int(job.get("top_k", 0))
+    if k != 0:
+        raise SystemExit(f"gpt2-zisk: bench prints token ids and no probability; top_k must be 0, "
+                         f"not {k}")  # fmt: skip
+    requests = [json.loads(ln) for ln in host(job["requests_file"]).read_text().splitlines()
+                if ln.strip()]  # fmt: skip
+    host(WORK).mkdir(parents=True, exist_ok=True)
+    out_dir = job["out_dir"].rstrip("/")
+    host(out_dir).mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    model, _ = model_file(job["model_dir"])
+    t1 = time.monotonic()
+    failed = []
+    prompts, refs = f"{WORK}/score-prompt.jsonl", f"{WORK}/score-reference.jsonl"
+    for i, req in enumerate(requests):
+        write_json(prompts, [int(x) for x in req["prompt"]])
+        write_json(refs, [int(x) for x in req["reply"]])
+        p = run([BENCH, model, prompts, refs], check=False)
+        if p.returncode != 0:
+            failed.append(i)
+            write_json(f"{out_dir}/{i}.json", {"failed": last_line(None, p.stderr)[:RAW_LINE]})
+            continue
+        rows = [json.loads(ln) for ln in p.stdout.splitlines() if ln.strip()]
+        if len(rows) != 1 or len(rows[0]) != len(req["reply"]):
+            raise SystemExit(f"gpt2-zisk: request {i}: bench printed {len(rows)} rows, not one "
+                             f"of {len(req['reply'])} tokens")  # fmt: skip
+        write_json(f"{out_dir}/{i}.json", {"top": rows[0]})
+    length = len(requests[0]["reply"]) if requests else 0
+    return {**base("score"),
+            "phases": [{"name": "weights", "seconds": t1 - t0},
+                       {"name": "score", "seconds": time.monotonic() - t1}],
+            "scores": {"dir": out_dir, "requests": len(requests), "positions": length,
+                       "top_k": 0, "failed": failed}}  # fmt: skip
+
+
+def main() -> int:
+    sub, job_path, out_path = sys.argv[1:4]
+    job = json.loads(host(job_path).read_text())
+    if job.get("subcommand") != sub:
+        raise SystemExit(f"gpt2-zisk: job.json is for {job.get('subcommand')!r}, not {sub!r}")
+    if job.get("control_flags"):  # no weakening option exists upstream (README.md)
+        raise SystemExit(f"gpt2-zisk: no control flag is used; refusing {job['control_flags']}")
+    handlers = {"info": info, "setup": setup, "commit": commit, "prove": prove, "verify": verify,
+                "perturb": perturb, "score": score}  # fmt: skip
+    if sub not in handlers:
+        raise SystemExit(f"gpt2-zisk: no subcommand {sub!r}")
+    host(out_path).write_text(json.dumps(handlers[sub](job), sort_keys=True, indent=2) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
