@@ -6,7 +6,7 @@ contract: "adapter/1"
 upstream:
   repo: "amiabix/gpt2-ZisK"
   url: "https://github.com/amiabix/gpt2-ZisK"
-  commit: "36821b4393f837e6b9e5773d827f46def82f9750"
+  commit: "08c0cb5f4d9569d89ad9528ebfea2995291f4642"
 # NOT BUILT: the digest below is a placeholder (all zeros) that no image has, as systems/zkvm-inference's
 # was before its first build, so the runner's integrity check refuses every job until the integrator
 # builds the image (RFC-0014 B7, the images workflow) and sets its digest here.
@@ -35,7 +35,7 @@ forbidden_flags: []
 # (gpt2/src/bin/prepare.rs L50-L54, "wrong checkpoint"): the weights are not the committed ones
 p1_refusals:
   stops: ["incorrect checkpoint", "wrong checkpoint"]
-  source: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segments/main.rs#L268-L272"
+  source: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segments/main.rs#L268-L272"
 # about 69 segment proofs a request at 10 to 11 GPU-hours a request on an RTX 5090 (upstream's
 # estimate, README.md L18-L21); five requests a session. Untested on an H200.
 timeouts_s:

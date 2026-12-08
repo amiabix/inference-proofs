@@ -1,13 +1,13 @@
 # gpt2-zisk adapter (RFC-0005), built by the RFC-0014 rules and following upstream's README.md "Reproduce it"
 # at the pin: the ZisK fork's cargo-zisk and cargo-zisk-dev (GPU build), ZisK's Rust toolchain zisk-4.1.0, the
-# guest built with `cargo-zisk build --release --bin segment` and checked against the SHA-256 that
+# guest built by upstream's scripts/build-guest.sh (Linux x86_64) and checked against the SHA-256 that
 # scripts/prove-segment.sh pins, the native tools (prepare, segments, bench) and the verifier, then the proving
 # key made by upstream's scripts/setup-key.sh, which diffs every file against keys/proving-key.sha256, and the
 # program key checked against keys/program-key.json. B1 every FROM by digest; B2 one `fetch` stage, every
 # download in inputs.lock, a Cargo.lock or pil2-compiler/package-lock.json; B3 `RUN --network=none` after it;
 # B4 no patch or sed over upstream source; B5 /opt/iproofs/inputs.json; B6 the adapter commit and dirty flag as
 # build arguments. The build needs about 30 GB of RAM and 64 minutes on 32 cores for the key (upstream's
-# record, keys/README.md L19) and leaves an image of tens of GB (the key alone is about 18 GB).
+# record, keys/README.md L20) and leaves an image of tens of GB (the key alone is about 18 GB).
 #
 # Build with the systems/ directory as context:
 #   docker build --build-arg IPROOFS_ADAPTER_COMMIT=$(git rev-parse HEAD) \
@@ -38,7 +38,7 @@ RUN rm -f /etc/apt/sources.list.d/cuda*.list \
     uuid-dev=2.39.3-9ubuntu6.7 xz-utils=5.6.1+really5.4.5-1ubuntu0.4 \
  && rm -rf /var/lib/apt/lists/*
 COPY gpt2-zisk/inputs.lock /fetch/inputs.lock
-ADD --keep-git-dir=true https://github.com/amiabix/gpt2-ZisK.git#36821b4393f837e6b9e5773d827f46def82f9750 /src/gpt2-zisk
+ADD --keep-git-dir=true https://github.com/amiabix/gpt2-ZisK.git#08c0cb5f4d9569d89ad9528ebfea2995291f4642 /src/gpt2-zisk
 ADD --keep-git-dir=true https://github.com/amiabix/zisk.git#41c591c0131fbeded7e728df9e2fea3d8fede1d5 /src/zisk
 ADD --keep-git-dir=true https://github.com/0xPolygonHermez/pil2-proofman.git#006cb3a6ce0cb4553ebaab2352e8a0c1f3dff32f /opt/pil2-proofman/006cb3a6ce0cb4553ebaab2352e8a0c1f3dff32f
 ADD --checksum=sha256:b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55 https://static.rust-lang.org/rustup/archive/1.29.3/x86_64-unknown-linux-gnu/rustup-init /fetch/
@@ -59,7 +59,7 @@ ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup RUSTUP_TOOLCHAIN=1.100.1 \
 RUN check() { test "$(git -C "$1" rev-parse HEAD)" = "$2" \
       && test "sha256:$(git -C "$1" archive --format=tar HEAD | sha256sum | cut -d' ' -f1)" \
               = "$(awk -F'\t' -v n="$3" '$1 == n {print $3}' /fetch/inputs.lock)"; } \
- && check /src/gpt2-zisk 36821b4393f837e6b9e5773d827f46def82f9750 gpt2-zisk \
+ && check /src/gpt2-zisk 08c0cb5f4d9569d89ad9528ebfea2995291f4642 gpt2-zisk \
  && check /src/zisk 41c591c0131fbeded7e728df9e2fea3d8fede1d5 zisk \
  && check /opt/pil2-proofman/006cb3a6ce0cb4553ebaab2352e8a0c1f3dff32f 006cb3a6ce0cb4553ebaab2352e8a0c1f3dff32f pil2-proofman \
  && touch /opt/pil2-proofman/006cb3a6ce0cb4553ebaab2352e8a0c1f3dff32f/.git/zisk_fetch_ok \
@@ -75,10 +75,10 @@ RUN check() { test "$(git -C "$1" rev-parse HEAD)" = "$2" \
 
 FROM fetch
 ENV CARGO_NET_OFFLINE=true
-# The fork's tools (README.md L172; libziskclib.a for ~/.zisk/bin, L201), then ZisK's Rust toolchain from the
+# The fork's tools (README.md L173; libziskclib.a for ~/.zisk/bin, L203), then ZisK's Rust toolchain from the
 # downloaded tarball (ZISK_TOOLCHAIN_SOURCE_DIR, cli/src/commands/user/toolchain/install.rs L77-L84; the
 # command empties ZISK_HOME first, so it runs before anything is placed there), then ZISK_HOME's two paths
-# (README.md L198-L201)
+# (README.md L200-L203)
 WORKDIR /src/zisk
 RUN --network=none cargo build --release --locked --bin cargo-zisk --bin cargo-zisk-dev \
  && cargo build --release --locked -p ziskclib \
@@ -86,12 +86,12 @@ RUN --network=none cargo build --release --locked --bin cargo-zisk --bin cargo-z
  && mkdir -p /opt/zisk-home/bin \
  && cp target/release/libziskclib.a /opt/zisk-home/bin/ \
  && ln -s /src/zisk /opt/zisk-home/zisk
-# The native tools, the verifier and the guest (README.md L159-L176), the guest checked against the SHA-256
+# The native tools, the verifier and the guest (README.md L159-L178), the guest checked against the SHA-256
 # scripts/prove-segment.sh L13 pins
 WORKDIR /src/gpt2-zisk
 RUN --network=none cargo build --release --locked --manifest-path gpt2/Cargo.toml \
  && cargo build --release --locked --manifest-path verifier/Cargo.toml \
- && (cd gpt2 && /src/zisk/target/release/cargo-zisk build --release --bin segment) \
+ && CARGO_ZISK=/src/zisk/target/release/cargo-zisk scripts/build-guest.sh \
  && echo "$(sed -n 's/^expected=//p' scripts/prove-segment.sh)  gpt2/target/elf/riscv64ima-zisk-zkvm-elf/release/segment" \
     | sha256sum -c - \
  && mkdir -p /opt/gpt2-zisk \
@@ -102,7 +102,7 @@ RUN --network=none cargo build --release --locked --manifest-path gpt2/Cargo.tom
 # The proving key by upstream's script, which diffs every file against keys/proving-key.sha256
 # (scripts/setup-key.sh L18-L24); then the GPU expression kernels for sm_90 (an H200) by the fork's documented
 # --gen-exps-only mode (setup_build.sh L22-L24, L141-L145), which adds files, so every listed file is checked
-# again; then the program key, which must print the root hash of keys/program-key.json (README.md L185-L191).
+# again; then the program key, which must print the root hash of keys/program-key.json (README.md L187-L193).
 # program-setup writes the guest's ROM files into ZISK_HOME/cache, which `prove` copies to /io/work.
 RUN --network=none scripts/setup-key.sh /src/zisk /opt/gpt2-zisk/key \
  && (cd /src/zisk && tools/test-env/setup_build.sh --build-dir /opt/gpt2-zisk/key --gen-exps-only --exps-arch 90) \

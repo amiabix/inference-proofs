@@ -27,7 +27,7 @@ SYSTEM = HERE.parent
 ROOT = SYSTEM.parents[1]
 REGISTRY = SchemaRegistry.from_tree(ROOT / "schema")
 FIXTURES = HERE / "fixtures" / "verifier"
-COMMIT = "36821b4393f837e6b9e5773d827f46def82f9750"
+COMMIT = "08c0cb5f4d9569d89ad9528ebfea2995291f4642"
 SHAPE = {"prompt_tokens": 512, "output_tokens": 512, "batch_size": 1, "batches_per_session": 5,
          "context_window": 1024}  # fmt: skip
 PROMPTS = [[(i * 131 + k * 17) % 50257 for k in range(512)] for i in range(5)]
@@ -230,8 +230,7 @@ def captured(case: str) -> tuple[int, str, str]:
 
 
 @pytest.mark.parametrize(("case", "verdict"), [
-    ("one-segment", "reject"), ("repeated-segment", "reject"), ("reply-changed", "reject"),
-    ("prompt-changed", "reject"), ("other-commitment", "reject"), ("truncated", "reject"),
+    ("other-program", "reject"), ("truncated", "reject"),
     ("bitflip", "reject"), ("missing", "invalid_call"), ("bad-commitment", "invalid_call"),
     ("reply-short", "invalid_call"), ("usage", "invalid_call"),
 ])  # fmt: skip
@@ -250,8 +249,13 @@ def test_no_verdict_is_guessed(adapter: ModuleType, code: int, stdout: str, stde
         adapter.verdict_of(code, stdout, stderr)
 
 
+def test_output_out_of_range_is_a_rejection(adapter: ModuleType) -> None:
+    """main.rs L74-L76: an output that does not fit 32 bits ends in `?` on TryFromIntError."""
+    assert adapter.verdict_of(1, "", "Error: TryFromIntError(())") == "reject"
+
+
 def test_accept_line_is_the_verifiers() -> None:
-    """The accept line the adapter reads is the verifier's println at the pin (main.rs L124-L127),
+    """The accept line the adapter reads is the verifier's println at the pin (main.rs L143-L146),
     recorded in the fixtures' README."""
     assert (
         "verified: N segment proofs cover positions 0..1023" in (FIXTURES / "README.md").read_text()

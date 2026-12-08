@@ -6,7 +6,7 @@ schema: "claim/1"
 system: "gpt2-zisk"
 configuration: "gpt2-fp32-greedy"
 card_version: 1
-upstream: {repo: "amiabix/gpt2-ZisK", commit: "36821b4393f837e6b9e5773d827f46def82f9750"}
+upstream: {repo: "amiabix/gpt2-ZisK", commit: "08c0cb5f4d9569d89ad9528ebfea2995291f4642"}
 claim_class: "greedy-continuation/exact-match/committed-weights"
 relation: >
   Anyone can check a proof that this model, with these weights, picked exactly those tokens, without
@@ -17,7 +17,7 @@ relation_formal: "not stated"
 security:
   notion:
     kind: "not_stated"
-    verifier: "verify request MODEL_SHA256 PROMPT.json REPLY.json PROOF..., which checks every segment proof against the two keys baked in from keys/ and the chain of segments over the whole request"
+    verifier: "verify request MODEL_SHA256 PROMPT.json REPLY.json PROOF..., which checks every proof (the segment proofs in order, or one proof that folds them) against the keys baked in from keys/ and the chain of segments over the whole request"
   level: >-
     ZisK's published soundness analysis for its v1.4.0-alpha release puts the final proof at 128 bits under
     the standard (list-decoding) assumption, and 73 bits under the most conservative one. Our key uses the
@@ -37,8 +37,9 @@ assumptions:
   - >-
     MODEL_SHA256, the commitment to the weights, comes from the caller, who decides which model they trust.
   - >-
-    A proof made with any other setup or program is rejected: the final key of the ZisK setup with dot_f32
-    and the program key of the guest are baked into the verifier.
+    A proof made with any other setup, program or recurser is rejected: the final key of the ZisK setup
+    with dot_f32, the program key of the guest and the key of the recurser that folds its segments are
+    baked into the verifier.
 coverage:
   phase: "both"
   unit: "request"
@@ -66,27 +67,27 @@ residual:
   - "the weights are not hidden"
 availability: "research"
 sources:
-  relation: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L3-L5"
-  relation.segments: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segment.rs#L1-L12"
-  relation.chain: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/verifier/src/main.rs#L60-L61"
-  security.notion: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/verifier/src/main.rs#L1-L12"
-  security.level: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L109-L112"
-  security.setup: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L16-L17"
-  zero_knowledge: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L236"
-  assumptions: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L16-L17"
-  assumptions.0: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L16-L17"
-  assumptions.1: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/verifier/src/main.rs#L8-L10"
-  assumptions.2: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/verifier/src/main.rs#L10-L12"
-  coverage: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L25-L28"
-  coverage.tokens_covered: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/verifier/src/main.rs#L117-L123"
-  coverage.operations: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L73-L79"
-  coverage.policy: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/lib.rs#L219"
-  coverage.policy.detail: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segment.rs#L34"
-  binding: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/gpt2/src/bin/segment.rs#L5-L12"
-  residual: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L45-L47"
-  residual.1: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L232"
-  residual.2: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L20-L21"
-  residual.3: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L236"
-  availability: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L18-L21"
+  relation: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L3-L5"
+  relation.segments: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segment.rs#L1-L12"
+  relation.chain: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L79-L80"
+  security.notion: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L1-L16"
+  security.level: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L109-L112"
+  security.setup: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L16-L17"
+  zero_knowledge: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L238"
+  assumptions: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L16-L17"
+  assumptions.0: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L16-L17"
+  assumptions.1: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L12-L14"
+  assumptions.2: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L14-L16"
+  coverage: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L25-L28"
+  coverage.tokens_covered: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/verifier/src/main.rs#L136-L142"
+  coverage.operations: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L73-L79"
+  coverage.policy: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/lib.rs#L219"
+  coverage.policy.detail: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segment.rs#L34"
+  binding: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/gpt2/src/bin/segment.rs#L5-L12"
+  residual: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L45-L47"
+  residual.1: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L234"
+  residual.2: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L20-L21"
+  residual.3: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L238"
+  availability: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L18-L21"
 reviewed_by: []
 forbidden_flags: []

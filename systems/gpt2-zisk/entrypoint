@@ -33,7 +33,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-UPSTREAM_COMMIT = "36821b4393f837e6b9e5773d827f46def82f9750"  # INV-ADAPTER-2
+UPSTREAM_COMMIT = "08c0cb5f4d9569d89ad9528ebfea2995291f4642"  # INV-ADAPTER-2
 WORKLOADS = ["l1-gpt2-p512-o512"]
 PROFILE = "prover-h200-hosted"
 INPUTS = Path(os.environ.get("IPROOFS_INPUTS", "/opt/iproofs/inputs.json"))  # B5
@@ -52,7 +52,7 @@ STATE, WORK = "/io/state", "/io/work"
 MODEL = f"{STATE}/model.fp32"
 CONVERTED = f"{STATE}/converted.json"
 RECORD = f"{STATE}/commitment.txt"
-# README.md L195: 16 positions a segment for the prompt, 14 for the reply
+# README.md L197: 16 positions a segment for the prompt, 14 for the reply
 WIDTHS = ("16", "14")
 RAW_LINE = 4096  # adapter-out/1: raw_last_line's maxLength
 # perturb: element (0, 0) of block 0's query/key/value weight, the first weight after the token and
@@ -65,20 +65,21 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 # The verifier's own errors (verifier/src/main.rs, `fn main() -> Result`): exit 1 with
 # `Error: <the error, Debug-formatted>` on standard error. A claim or proof the verifier refuses:
 REJECT_MESSAGES = {
-    "proof is for another request, or its outputs are malformed",  # L80
-    "segment doesn't continue where the previous one ended",  # L85
-    "some positions have no proof",  # L94
-    "this proof wasn't made with the dot_f32 setup in keys/",  # L50
-    "this proof is for a different program",  # L54
-    "invalid proof outputs",  # L56
+    "proof is for another request, or its outputs are malformed",  # L99
+    "segment doesn't continue where the previous one ended",  # L104
+    "some positions have no proof",  # L113
+    "this proof wasn't made with the dot_f32 setup in keys/",  # L57
+    "this proof wasn't made with the dot_f32 setup or our recurser",  # L67
+    "this proof is for a different program",  # L71
 }
-REJECT_PREFIX = "invalid proof file: "  # L48, the proof file does not decode
-# zisk_verifier::verify's errors (the fork's verifier/src/verifier.rs L229-L251), by variant name
+REJECT_PREFIX = "invalid proof file: "  # L55, the proof file does not decode
+# zisk_verifier::verify's errors (the fork's verifier/src/verifier.rs L229-L251), by variant name,
+# and TryFromIntError: a proof output that does not fit 32 bits (L74-L76)
 VERIFY_ERRORS = {"UnsupportedStage", "PublicCount", "NonCanonicalPublic", "InvalidLeafFlag",
                  "ProofLength", "OutputNotU32", "AggregateDomainMismatch", "ProgramMismatch",
-                 "InvalidProof", "Malformed"}  # fmt: skip
+                 "InvalidProof", "Malformed", "TryFromIntError"}  # fmt: skip
 # A call the verifier could not make sense of: an unreadable file (an io::Error), a token file
-# that is not 512 IDs (L25) or not JSON, a commitment that is not 64 hex digits (L34), the usage
+# that is not 512 IDs (L30) or not JSON, a commitment that is not 64 hex digits (L39), the usage
 INVALID_MESSAGES = {"expected 512 valid token IDs",
                     "the model commitment must be a SHA-256 in hex (64 characters)"}  # fmt: skip
 
@@ -204,7 +205,7 @@ def setup(job: dict[str, Any]) -> dict[str, Any]:
 
 def commit(job: dict[str, Any]) -> dict[str, Any]:
     """The converted model file under /io/state and its SHA-256, the commitment `verify request`
-    takes (verifier/src/main.rs L8-L9). W' from `perturb` is copied there as it is."""
+    takes (verifier/src/main.rs L12-L13). W' from `perturb` is copied there as it is."""
     t0 = time.monotonic()
     path, commitment = model_file(job["model_dir"])
     if path != MODEL:
@@ -282,7 +283,7 @@ def prove(job: dict[str, Any]) -> dict[str, Any]:
     for i, reply in enumerate(replies):
         run_dir, proof_id = f"{WORK}/run-{i}", f"req-{i}"
         t = time.monotonic()
-        # one worker of one (README.md L206): every segment of the request, each kept only once
+        # one worker of one (README.md L208): every segment of the request, each kept only once
         # `verify check-segment` accepts it (segments/main.rs L215-L260)
         run([SEGMENTS, "worker", model, run_dir, "0", "1", PROVE_SEGMENT, VERIFIER], env=env)
         seconds["proving"] += time.monotonic() - t
@@ -312,7 +313,7 @@ def verdict_of(code: int, stdout: str, stderr: str) -> str:
     """The verifier's exit code and output as a verdict (README.md §Verdict mapping). Anything
     else is no documented signal: the adapter stops rather than guess."""
     if code == 0 and any(ln.startswith("verified: ") for ln in stdout.splitlines()):
-        return "accept"  # L124-L127
+        return "accept"  # L143-L146
     last = last_line(None, stderr)
     if code == 1 and last.startswith("Error: "):
         error = last.removeprefix("Error: ")

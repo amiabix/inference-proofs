@@ -19,5 +19,5 @@ systems:
     security:
       stated: false
       words: "No level is stated for this system's own key: \"ZisK's published soundness analysis for its v1.4.0-alpha release puts the final proof at **128 bits** under the standard (list-decoding) assumption, and 73 bits under the most conservative one. Our key uses the same STARK settings, but it's a new setup with an extra circuit, so we treat 128 bits as the target until that analysis is redone for this exact key.\" (README.md L109-L112)"
-      source: "https://github.com/amiabix/gpt2-ZisK/blob/36821b4393f837e6b9e5773d827f46def82f9750/README.md#L109-L112"
+      source: "https://github.com/amiabix/gpt2-ZisK/blob/08c0cb5f4d9569d89ad9528ebfea2995291f4642/README.md#L109-L112"
     model_change: "one FP32 weight, element (0, 0) of h.0.attn.c_attn.weight (block 0's query, key and value projection, read at every position), one unit in the last place up, in the model file upstream's prepare writes and the system commits by its SHA-256 (systems/gpt2-zisk/entrypoint, perturb)"
